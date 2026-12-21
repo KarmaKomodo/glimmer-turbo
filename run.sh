@@ -9,6 +9,9 @@ BIN=${LLAMA_BIN:-$ROOT/llama.cpp/build/bin/llama-server}
 # trees of 16 to 32 tokens, larger ones only when they are likely to be used; the smaller batch saves VRAM
 [[ ${TREE:-1} == 0 ]] || export SPEC_TREE_N=32 SPEC_TREE_GROW=0.01,0.5,0.8
 export LLAMA_ARG_BATCH=${LLAMA_ARG_BATCH:-1536}
+# the system prompt holds the date: set it once here, or every open chat is read again from the start after midnight
+DATE_KW="{\"current_date\":\"$(date +%F)\"}"
 exec "$BIN" -m "$MODELS/$TARGET" -ngl 999 -fa on -np 1 -c "${CTX:-262144}" -ctk q8_0 -ctv q8_0 \
   --model-draft "$MODELS/$DRAFT" -ngld 999 --spec-type draft-dflash --spec-draft-n-max "${DMAX:-15}" \
-  --jinja --temp 1.0 --top-p 0.95 --top-k 64 --host 127.0.0.1 --port "${PORT:-8080}" --alias muse-glimmer-1.5-30b "$@"
+  --jinja --temp 1.0 --top-p 0.95 --top-k 64 --host 127.0.0.1 --port "${PORT:-8080}" --alias muse-glimmer-1.5-30b \
+  --chat-template-kwargs "$DATE_KW" "$@"
