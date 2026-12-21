@@ -86,11 +86,12 @@ Already have the two model files? `MODELS=/path/to/folder ./install.sh`, and the
 
 | setting | default | meaning |
 |---|---|---|
-| `CTX` | 262144 | context size. 524288 also fits in 24 GB (about 20.2 GB for the server). Lower it if VRAM is short |
+| `CTX` | 262144 | context size. 524288 also fits in 24 GB (about 19.5 GB for the server). Lower it if VRAM is short |
 | `PORT` | 8080 | |
 | `TREE` | 1 | 0 uses a plain chain of drafts instead of a tree |
 | `MODELS` | `./models` | folder of the model files |
 | `GLIMMER_ATTN_W8` | 0 | 1 uses a different attention schedule for long contexts (by ApatheticMioz), same output. Measured 1 to 4 % faster on two other RTX 3090s and 2 to 6 % slower on mine, so try both |
+| `GLIMMER_MASK_FREE` | 1 | compares token positions on the GPU instead of storing a large attention mask (by ApatheticMioz), same output. Saves about 700 MB of VRAM at 524288 context, less at smaller sizes. 0 turns it off |
 
 Anything else goes to llama-server, for example `./run.sh --lora adapter.gguf --host 0.0.0.0`. There is no password by
 default, so add `--api-key` before opening it to a network.
