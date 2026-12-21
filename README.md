@@ -32,11 +32,14 @@ official INT4 model and drafter files, 262,144 tokens of context with a q8_0 cac
 | tokens per step | 1 | 3.37 | 4.32 |
 | milliseconds per step | 21.8 | 29.8 | 22.5 |
 | prompt reading (tokens per second) | 1433 | 1393 | 1710 |
-| server VRAM (MiB) | 16,940 | 19,150 | 17,882 |
+| server VRAM (MiB) | 16,940 | 19,150 | 17,688 |
 
 "Stock" uses the drafter with the best setting we found for it (probabilistic drafts of 7 tokens). 3 answers per prompt, up
 to 700 tokens each, pooled over 3 runs of glimmer-turbo (200, 178 and 198 tokens per second: an active desktop takes GPU time)
 and 2 of stock (113 and 113). The column without a drafter has 1 answer of up to 500 tokens, from an earlier session. Raw numbers are in `bench/results/`.
+
+The VRAM of glimmer-turbo in both tables was measured again on 2026-12-21, after a 20,000 token prompt, because
+`GLIMMER_MASK_FREE` lowered it (from 17,882 and 20,178). The speeds are from 2026-12-19.
 
 ### Coding agent replay
 
@@ -48,7 +51,7 @@ small LoRA adapter loaded. The session is private, so you cannot repeat this one
 | median turn | 122 | 253 |
 | all tokens / all time | 112 | 235 (single runs 228 to 244) |
 | milliseconds per step | 30.8 | 22.1 |
-| server VRAM (MiB) | 21,446 | 20,178 |
+| server VRAM (MiB) | 21,446 | 19,456 |
 
 Stock here is the older, slower setting (greedy drafts of 7 tokens), so part of this gain is the better draft setting.
 
