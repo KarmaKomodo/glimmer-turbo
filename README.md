@@ -39,7 +39,8 @@ to 700 tokens each, pooled over 3 runs of glimmer-turbo (200, 178 and 198 tokens
 and 2 of stock (113 and 113). The column without a drafter has 1 answer of up to 500 tokens, from an earlier session. Raw numbers are in `bench/results/`.
 
 The VRAM of glimmer-turbo in both tables was measured again on 2026-12-21, after a 20,000 token prompt, because
-`GLIMMER_MASK_FREE` lowered it (from 17,882 and 20,178). The speeds are from 2026-12-19.
+`GLIMMER_MASK_FREE` lowered it (from 17,882 and 20,178). The speeds are from 2026-12-19. The faster prompt
+reading of 2026-12-22 (see below) adds about 30 MiB.
 
 ### Coding agent replay
 
@@ -54,6 +55,19 @@ small LoRA adapter loaded. The session is private, so you cannot repeat this one
 | server VRAM (MiB) | 21,446 | 19,456 |
 
 Stock here is the older, slower setting (greedy drafts of 7 tokens), so part of this gain is the better draft setting.
+
+### Long contexts
+
+Added 2026-12-22, measured on the same card. Before that, everything was tuned at 7,000 to 37,000 tokens.
+
+| | before | now |
+|---|---|---|
+| writing at 118,000 to 146,000 tokens (tokens per second) | 137 | 150 |
+| reading a 118,000 token prompt (tokens per second) | 1363 | 1444 |
+
+Single runs on a private text, with a small LoRA adapter and the image projector loaded. The two writing runs gave different
+answers, so the first line is uncertain: a simulation on recorded drafts gives less than +1 % at 65,000, +4 % at 131,000 and
++6 % at 200,000 tokens, and no change at 16,000.
 
 **What to expect:** predictable text (code, edits, tool calls, math) gains most. Stories and open advice are slower on
 every setup, because the drafter guesses fewer words correctly. Single runs vary by 5 to 10 %.
@@ -96,6 +110,13 @@ Already have the two model files? `MODELS=/path/to/folder ./install.sh`, and the
 | `GLIMMER_ATTN_W8` | 0 | 1 uses a different attention schedule for long contexts (by ApatheticMioz), same output. Measured 1 to 4 % faster on two other RTX 3090s and 2 to 6 % slower on mine, so try both |
 | `GLIMMER_MASK_FREE` | 1 | compares token positions on the GPU instead of storing a large attention mask (by ApatheticMioz), same output. Saves about 700 MB of VRAM at 524288 context, less at smaller sizes. 0 turns it off |
 
+To keep chats over a restart of the server, create a private folder once with `mkdir -p -m 700 ~/.cache/glimmer-prompts`, then use
+`./run.sh --cache-disk ~/.cache/glimmer-prompts --cache-disk-max-size 6144`. Stop the server with Ctrl+C (once) and it saves them;
+closing the terminal does not. The next start loads them instead of reading them again (42,000 tokens: about 1 instead of 24
+seconds). This is an experimental llama.cpp option, off by default because the files hold the text of your chats (about 0.5 to 2 GB
+each). They stay there until the size limit removes the oldest ones, so delete them yourself if you do not want them kept. It only
+helps on the same day, because the system prompt holds the date.
+
 Anything else goes to llama-server, for example `./run.sh --lora adapter.gguf --host 0.0.0.0`. There is no password by
 default, so add `--api-key` before opening it to a network.
 
@@ -120,7 +141,7 @@ python3 bench/bench.py --compare stock turbo mycard
   stores eight. The patch checks this while loading, keeps the same values in 133 instead of 144 bytes and multiplies them
   on the GPU's INT4 tensor cores. One pass over 16 tokens drops from 31 to 19 ms, and 1.1 GB of VRAM is freed.
 - **A tree of guesses instead of a chain.** The drafter's scores give several likely continuations. The model checks 16
-  to 32 of them in one pass and keeps the longest correct path.
+  to 32 of them in one pass (often only 8 at long contexts, where each one costs more) and keeps the longest correct path.
 - **Less overhead.** Fused kernels for attention on the q8_0 cache, norms and the drafter, and top-k on the GPU.
 
 ## Does it change the output?
@@ -149,7 +170,7 @@ output layer (averages and six main directions of its hidden state). They contai
 - Images and video only got a quick test (one image, one short video, both read correctly). They need Meta's `mmproj` file, which
   the installer does not download: `./run.sh --mmproj mmproj-Muse-Glimmer-1.5-30B-INT4.gguf --no-mmproj-offload`. This reads
   pictures on the CPU, which is slow (20 seconds for one image) but needs no extra VRAM.
-- The longest context tested was about 46,000 tokens.
+- The longest context tested on the real server was about 146,000 tokens.
 - 300 tokens per second is reached on some answers, not on average. Reading the weights once takes about 15 ms per step, so
   more needs a drafter that guesses better.
 

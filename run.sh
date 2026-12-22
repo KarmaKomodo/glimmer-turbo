@@ -7,7 +7,8 @@ ROOT=$(dirname "$(readlink -f "$0")"); . "$ROOT/versions.env"; MODELS=${MODELS:-
 BIN=${LLAMA_BIN:-$ROOT/llama.cpp/build/bin/llama-server}
 [[ -x $BIN && -f $MODELS/$TARGET && -f $MODELS/$DRAFT ]] || { echo "not installed yet, run ./install.sh first" >&2; exit 1; }
 # trees of 16 to 32 tokens, larger ones only when they are likely to be used; the smaller batch saves VRAM
-[[ ${TREE:-1} == 0 ]] || export SPEC_TREE_N=32 SPEC_TREE_GROW=0.01,0.5,0.8
+# 4th number: from 16k to 128k tokens of context more and more trees stop at 8, a further token costs more attention time there
+[[ ${TREE:-1} == 0 ]] || export SPEC_TREE_N=32 SPEC_TREE_GROW=0.01,0.5,0.8,0.1
 export LLAMA_ARG_BATCH=${LLAMA_ARG_BATCH:-1536}
 # the system prompt holds the date: set it once here, or every open chat is read again from the start after midnight
 DATE_KW="{\"current_date\":\"$(date +%F)\"}"

@@ -832,10 +832,10 @@ index 000000000..b974195ef
 +-0.111323f, 0.681978f, 0.00235686f,
 diff --git a/common/spec-tree.cpp b/common/spec-tree.cpp
 new file mode 100644
-index 000000000..30237cffc
+index 000000000..cae068dc7
 --- /dev/null
 +++ b/common/spec-tree.cpp
-@@ -0,0 +1,472 @@
+@@ -0,0 +1,478 @@
 +#include "spec-tree.h"
 +
 +#include <algorithm>
@@ -918,8 +918,8 @@ index 000000000..30237cffc
 +    res.fitted  = env_int("SPEC_TREE_FIT", 1) != 0;
 +    res.suffix  = env_int("SPEC_TREE_SFX", 1) != 0;
 +    if (const char * e = getenv("SPEC_TREE_GROW")) {
-+        if (sscanf(e, "%f,%f,%f", &res.grow[0], &res.grow[1], &res.grow[2]) != 3) {
-+            fprintf(stderr, "%s: SPEC_TREE_GROW needs three numbers\n", __func__);
++        if (sscanf(e, "%f,%f,%f,%f", &res.grow[0], &res.grow[1], &res.grow[2], &res.grow_128k) < 3) {
++            fprintf(stderr, "%s: SPEC_TREE_GROW needs three or four numbers\n", __func__);
 +            exit(1);
 +        }
 +    }
@@ -1180,6 +1180,12 @@ index 000000000..30237cffc
 +common_draft_tree common_draft_tree_builder::build(const lattice & lat, const options & opt, const draw_fn & draw) const {
 +    int32_t N = opt.n_nodes;
 +
++    float grow[3] = { opt.grow[0], opt.grow[1], opt.grow[2] };
++    if (opt.grow_128k >= 0.0f) {
++        const float x = ((float) hist.size() - 16384.0f)/(131072.0f - 16384.0f);
++        grow[0] += (opt.grow_128k - grow[0])*std::min(std::max(x, 0.0f), 1.0f);
++    }
++
 +    // in expansion order
 +    std::vector<common_draft_tree::node> nodes;
 +    std::vector<row>                rows;
@@ -1247,7 +1253,7 @@ index 000000000..30237cffc
 +    while ((int32_t) nodes.size() < N && !queue.empty()) {
 +        const entry e = queue.top();
 +        const size_t n = nodes.size();
-+        if (n % 8 == 0 && n <= 24 && e.value <= opt.grow[n/8 - 1]) {
++        if (n % 8 == 0 && n <= 24 && e.value <= grow[n/8 - 1]) {
 +            N = (int32_t) n;
 +            break;
 +        }
@@ -1310,10 +1316,10 @@ index 000000000..30237cffc
 +}
 diff --git a/common/spec-tree.h b/common/spec-tree.h
 new file mode 100644
-index 000000000..f83fc197b
+index 000000000..548e9aecb
 --- /dev/null
 +++ b/common/spec-tree.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,97 @@
 +#pragma once
 +
 +#include "llama.h"
@@ -1359,6 +1365,9 @@ index 000000000..f83fc197b
 +        // env SPEC_TREE_GROW=a,b,c: a tree of 8, 16, 24 nodes only grows by 8 more if its next node is reached with more than
 +        // this chance. The decision is made before that node is drawn, so it does not touch the losslessness
 +        float   grow[3]   = { 0.0f, 0.0f, 0.0f };
++        // optional 4th number of SPEC_TREE_GROW: the first chance at a context of 128k tokens, rising linearly from 16k.
++        // Attention makes each further node cost more there: 8 -> 16 nodes takes 1.5 ms at 16k and 4.5 ms at 128k (RTX 3090)
++        float   grow_128k = -1.0f; // < 0: same at every length
 +        int32_t depth_max = 99;
 +        bool    draw      = true;  // false: fixed candidates only (greedy targets)
 +        bool    fitted    = true;  // env SPEC_TREE_FIT: fitted probabilities, false: lattice softmax and a small table
@@ -3924,10 +3933,10 @@ index ab739452d..c7b5a546b 100644
      if (ggml_get_src_scale(dst, 0) != nullptr && !scale_folded) {
 diff --git a/ggml/src/ggml-cuda/smallops-fattn.cuh b/ggml/src/ggml-cuda/smallops-fattn.cuh
 new file mode 100644
-index 000000000..54b97d04f
+index 000000000..4daadaa4f
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/smallops-fattn.cuh
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,403 @@
 +#pragma once
 +
 +// Flash attention on a q8_0 KV cache: 2 K/V heads per row of 256 values, 16 query heads per K/V head, head size 128.
@@ -4327,7 +4336,9 @@ index 000000000..54b97d04f
 +    const int groups = 2*((n_rows + SO_W - 1)/SO_W);
 +    // two blocks fit on an SM, but more chunks also mean more partial sums to write and add up
 +    const int blocks = groups*n_batches >= 480 ? 160 : 80;
-+    return std::max(1, std::min(n_batches, blocks/groups));
++    // prompt batches (more than 32 rows) have more blocks than fit at once: with 5 chunks the last round leaves fewer SMs idle,
++    // 512 rows on an RTX 3090: 2560 cells 576 -> 321 us, 16k 2.0 -> 1.6 ms, 128k 16.4 -> 13.9 ms
++    return std::max(1, std::min(n_batches, std::max(5, blocks/groups)));
 +}
 diff --git a/ggml/src/ggml-cuda/smallops-kernels.cuh b/ggml/src/ggml-cuda/smallops-kernels.cuh
 new file mode 100644
@@ -10226,13 +10237,14 @@ index 000000000..0ffca61d9
 +}
 diff --git a/tests/test-tree-sampling.cpp b/tests/test-tree-sampling.cpp
 new file mode 100644
-index 000000000..8fe5f43ee
+index 000000000..087534ab4
 --- /dev/null
 +++ b/tests/test-tree-sampling.cpp
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,201 @@
 +// statistical test of draft tree verification: text generated with trees has the distribution of plain sampling
 +// uses the real tree builder, the real acceptance and the commit by cell on a tiny random muse-glimmer (vocab 128, top-k 5)
 +// usage: test-tree-sampling [trials=100000] [N=8] [fitted=1] [break=0]   break=1: control with a wrong q, has to fail
++// env TREE_PAD=n: the tree builder sees n more tokens of context (SPEC_TREE_GROW depends on its length)
 +#define main archs_main
 +#include "test-llama-archs.cpp"
 +#undef main
@@ -10247,6 +10259,11 @@ index 000000000..8fe5f43ee
 +    const int  N        = argc > 2 ? atoi(argv[2]) : 8;
 +    const bool fitted   = argc > 3 ? atoi(argv[3]) : true;
 +    const bool broken   = argc > 4 ? atoi(argv[4]) : false;
++
++    std::vector<llama_token> pad(getenv("TREE_PAD") ? std::max(0, atoi(getenv("TREE_PAD"))) : 0);
++    for (size_t i = 0; i < pad.size(); ++i) {
++        pad[i] = 1000 + (llama_token) i; // none of them occurs in the text
++    }
 +
 +    llama_log_set([](ggml_log_level l, const char * t, void *) { if (l >= GGML_LOG_LEVEL_WARN && l != GGML_LOG_LEVEL_CONT) { fputs(t, stderr); } }, nullptr);
 +    init_normal_pool(1234, 0.3f);
@@ -10349,7 +10366,9 @@ index 000000000..8fe5f43ee
 +                }
 +            }
 +            opt.entropy = uni(rng);
-+            builder.set_history(hist, last);
++            std::vector<llama_token> seen = pad; // what the builder takes for the context
++            seen.insert(seen.end(), hist.begin(), hist.end());
++            builder.set_history(seen, last);
 +            auto tree = builder.build({ lat.data(), (size_t) K*(K + 1), n_rows, K }, opt, [&](const auto &, int32_t, const llama_token *, const float * q, int32_t n) {
 +                double u = uni(rng);
 +                int32_t res = -1;
