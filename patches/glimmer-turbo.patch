@@ -248,10 +248,10 @@ index 74a393f4e..000000000
 -    return data;
 -}
 diff --git a/common/parsers/muse-glimmer.cpp b/common/parsers/muse.cpp
-similarity index 83%
+similarity index 67%
 rename from common/parsers/muse-glimmer.cpp
 rename to common/parsers/muse.cpp
-index a1ee40f49..0d5f6d18b 100644
+index a1ee40f49..397ad39fb 100644
 --- a/common/parsers/muse-glimmer.cpp
 +++ b/common/parsers/muse.cpp
 @@ -1,14 +1,13 @@
@@ -298,7 +298,55 @@ index a1ee40f49..0d5f6d18b 100644
          auto recipient  = p.optional(p.literal(" to=user"));
          auto final_msg  = p.rule("final", recipient + message + p.content(p.until(eom)));
  
-@@ -120,18 +126,20 @@ common_chat_params common_chat_params_init_muse_glimmer(const common_chat_templa
+@@ -78,8 +84,8 @@ common_chat_params common_chat_params_init_muse_glimmer(const common_chat_templa
+         }
+ 
+         if (has_tools && inputs.tool_choice != COMMON_CHAT_TOOL_CHOICE_NONE) {
+-            auto string_value = p.through(p.tool_arg_string_value(p.until("</atem:parameter>")),
+-                                        p.tool_arg_close(p.literal("</atem:parameter>")));
++            auto arg_close    = p.tool_arg_close(p.literal("</atem:parameter>"));
++            auto string_value = p.rule("xml-arg-string", p.through(p.tool_arg_string_value(p.until("</atem:parameter>")), arg_close));
+ 
+             auto tool_choice = p.choice();
+             foreach_function(inputs.tools, [&](size_t tool_index, const json & tool) {
+@@ -88,13 +94,34 @@ common_chat_params common_chat_params_init_muse_glimmer(const common_chat_templa
+ 
+                 std::vector<common_peg_parser> arg_rules;
+                 foreach_parameter(function, [&](size_t param_index, const common_chat_schema_property & prop, const common_chat_schema_document_ptr & doc) {
++                    auto types = prop.schema->value_types();
++
+                     auto value_parser = p.eps();
+-                    if (prop.schema->may_be_string()) {
++                    if (types.is_only(common_chat_schema::TYPE_STRING)) {
+                         value_parser = string_value;
++                    } else if (types.has(common_chat_schema::TYPE_STRING)) {
++                        // The string alternative accepts any text, so only the parser needs the JSON alternatives.
++                        auto json_value = p.choice();
++                        if (types.has(common_chat_schema::TYPE_OBJECT)) {
++                            json_value |= p.json_object();
++                        }
++                        if (types.has(common_chat_schema::TYPE_ARRAY)) {
++                            json_value |= p.json_array();
++                        }
++                        if (types.has(common_chat_schema::TYPE_NUMBER) || types.has(common_chat_schema::TYPE_INTEGER)) {
++                            json_value |= p.json_number();
++                        }
++                        if (types.has(common_chat_schema::TYPE_BOOLEAN)) {
++                            json_value |= p.json_bool();
++                        }
++                        if (types.has(common_chat_schema::TYPE_NULL)) {
++                            json_value |= p.json_null();
++                        }
++                        value_parser = p.gbnf(p.atomic(p.tool_arg_json_value(json_value) + arg_close) | string_value, "xml-arg-string");
+                     } else {
+                         value_parser = p.tool_arg_json_value(
+                                 p.schema(p.json(), "tool-" + std::to_string(tool_index) + "-arg-" + std::to_string(param_index) + "-schema", doc, *prop.schema))
+-                            + p.tool_arg_close(p.literal("</atem:parameter>"));
++                            + arg_close;
+                     }
+ 
+                     arg_rules.push_back(p.tool_arg(
+@@ -120,18 +147,20 @@ common_chat_params common_chat_params_init_muse_glimmer(const common_chat_templa
              auto tool_calls = p.rule("tool-calls", tool_choice + more);
  
              if (inputs.tool_choice == COMMON_CHAT_TOOL_CHOICE_REQUIRED) {
@@ -9425,7 +9473,7 @@ index 71df18388..5d63a94bd 100644
  56 LAGUNA: 9 67 125 183 241 299 357 415 473 522-579 589 647 705 763 821 879 937 995 1053 1111 1169 1227 1285 1343 1401 1459 1517 1575 1633 1691 1749 1807 1865 1923 1981 2039 2097 2155 2213 2271 2329 2387 2445 2503 2561 2619 2677 2735 2793 2851 2909 2967 3025 3083 3141 3199 3257 3315 3367 3374 3376 3379 3402 3406 3408 3422-3423 3428 3438 3445 3456 3462 3473-3474 3476 3478-3479 3482-3483 3492 3497 3502-3503 3509 3512 3514 3517-3519 3529 3531 3535 3540 3543 3545 3549 3551-3552 3555 3565 3567 3577 3585-3586 3591-3592 3598 3620 3623 3630 3636 3638-3639 3645-3646 3650 3652 3659 3665 3669 3675 3680-3681 3702-3703 3715-3716 3724 3734 3739-3740 3745 3747 3753 3760 3762 3767 3775 3779 3787 3789 3801 3810 3820 3827 3838 3855-3856 3862
 -62 FLINT: 39 155 793 909 1083 1141 2069 2263 2298-2300 2303 2318 2359 2475 2533 2591 2707 2765 2939 2997 3398 3400-3401 3419 3421 3457 3481 3531 3533 3553 3555 3569 3574 3591 3597 3663 3685 3689 3715 3738 3753 3767 3786 3822 3835 3837 3844 3852 3862
 diff --git a/tests/test-chat.cpp b/tests/test-chat.cpp
-index ced03a00b..7d9383a7b 100644
+index ced03a00b..aa0f6766d 100644
 --- a/tests/test-chat.cpp
 +++ b/tests/test-chat.cpp
 @@ -7910,66 +7910,10 @@ static void test_template_output_peg_parsers(bool detailed_debug) {
@@ -9522,7 +9570,7 @@ index ced03a00b..7d9383a7b 100644
              .reasoning_format(COMMON_REASONING_FORMAT_AUTO)
              .expect_reasoning("Thinking.")
              .expect_content("Working on it.Hello!")
-@@ -8027,6 +7971,138 @@ static void test_template_output_peg_parsers(bool detailed_debug) {
+@@ -8027,6 +7971,172 @@ static void test_template_output_peg_parsers(bool detailed_debug) {
              .run();
      }
  
@@ -9589,6 +9637,40 @@ index ced03a00b..7d9383a7b 100644
 +            .tools({ special_function_tool, special_function_tool_with_optional_param })
 +            .reasoning_format(COMMON_REASONING_FORMAT_AUTO)
 +            .expect_tool_calls({ { "special_function_with_opt", R"({"arg1": 1, "arg2": 2})", {} } })
++            .run();
++
++        // nullable string given null - parses as JSON null, not the string "null"
++        tst.test(" to=set_nullable_str<|message|><atem:function_calls>\n"
++                 "<atem:invoke name=\"set_nullable_str\">\n"
++                 "<atem:parameter name=\"name\">null</atem:parameter>\n"
++                 "</atem:invoke>\n"
++                 "</atem:function_calls>")
++            .tools({ nullable_string_tool })
++            .reasoning_format(COMMON_REASONING_FORMAT_AUTO)
++            .expect_tool_calls({ { "set_nullable_str", R"({"name": null})", {} } })
++            .run();
++
++        // unions with string - JSON values of the other types are typed, everything else is a string
++        tst.test(" to=set_union<|message|><atem:function_calls>\n"
++                 "<atem:invoke name=\"set_union\">\n"
++                 "<atem:parameter name=\"value\">{\"a\": 1}</atem:parameter>\n"
++                 "<atem:parameter name=\"amount\">2 dollars</atem:parameter>\n"
++                 "</atem:invoke>\n"
++                 "</atem:function_calls>")
++            .tools({ string_union_tool })
++            .reasoning_format(COMMON_REASONING_FORMAT_AUTO)
++            .expect_tool_calls({ { "set_union", R"({"value": {"a": 1}, "amount": "2 dollars"})", {} } })
++            .run();
++
++        tst.test(" to=set_union<|message|><atem:function_calls>\n"
++                 "<atem:invoke name=\"set_union\">\n"
++                 "<atem:parameter name=\"value\">{not valid json</atem:parameter>\n"
++                 "<atem:parameter name=\"amount\">42</atem:parameter>\n"
++                 "</atem:invoke>\n"
++                 "</atem:function_calls>")
++            .tools({ string_union_tool })
++            .reasoning_format(COMMON_REASONING_FORMAT_AUTO)
++            .expect_tool_calls({ { "set_union", R"({"value": "{not valid json", "amount": 42})", {} } })
 +            .run();
 +
 +        // Structured output after a reasoning message
