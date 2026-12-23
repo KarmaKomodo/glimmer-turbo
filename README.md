@@ -1,5 +1,7 @@
 # glimmer-turbo
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/NevermindNilas)
+
 Muse Glimmer 1.5 30B on one 24 GB NVIDIA card, 1.7 to 2.1 times as fast as stock llama.cpp, with less VRAM and without
 changing what the model says.
 
