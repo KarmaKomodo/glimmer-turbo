@@ -42,6 +42,28 @@ The VRAM of glimmer-turbo in both tables was measured again on 2026-12-21, after
 `GLIMMER_MASK_FREE` lowered it (from 17,882 and 20,178). The speeds are from 2026-12-19. The faster prompt
 reading of 2026-12-22 (see below) adds about 30 MiB.
 
+### The same benchmark on someone else's card
+
+Reported by a user in December 2026: another RTX 3090 in a home server without a desktop (Ryzen 9 7940HS), `bench/bench.py`
+with 3 answers per prompt, and an uncensored INT4 version of the model instead of Meta's file. I did not run or check this myself.
+
+| prompt | table above | their run |
+|---|---|---|
+| write code | 176 | 184 |
+| edit code | 253 | 274 |
+| explain code | 230 | 231 |
+| math | 301 | 277 |
+| JSON | 221 | 241 |
+| shell script | 158 | 162 |
+| prose | 133 | 122 |
+| advice | 131 | 132 |
+| long context | 272 | 340 |
+| **all tokens / all time** | **192** | **195** |
+| median answer | 214 | 226 |
+| tokens per step | 4.32 | 4.11 |
+| milliseconds per step | 22.5 | 21.1 |
+| prompt reading (tokens per second) | 1710 | 1884 |
+
 ### Coding agent replay
 
 24 real turns of one coding agent session, 7,000 to 37,000 tokens of context, 524,288 tokens of cache, top-k 20, with a
@@ -80,6 +102,8 @@ You need:
   for the 3090. AMD and WSL are untested.
   For native Windows 11 there is an unofficial build by ApatheticMioz:
   [glimmer-turbo-win](https://github.com/ApatheticMioz/glimmer-turbo-win). I have not checked its scripts or binaries.
+  For the TITAN RTX (Turing, RTX 20 generation) there is an unofficial, experimental Linux port by munggae-dev:
+  [glimmer-turbo-sm75](https://github.com/munggae-dev/glimmer-turbo-sm75). I have not tested it.
 - A recent NVIDIA driver and the CUDA toolkit (tested with CUDA 13.5), plus `git`, `cmake`, `curl` and a C++ compiler
   - Arch: `sudo pacman -S --needed cuda cmake git base-devel`
   - Ubuntu: install CUDA from [NVIDIA](https://developer.nvidia.com/cuda-downloads), then `sudo apt install build-essential cmake git curl`
