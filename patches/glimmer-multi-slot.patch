@@ -228,7 +228,7 @@ index 963dbc4..9ea2045 100644
  
  // sums the parts of head i, undoes the Hadamard rotation of V and applies the sigmoid gate: r = H(VKQ)*sigmoid(gate)
 diff --git a/ggml/src/ggml-cuda/smallops.cu b/ggml/src/ggml-cuda/smallops.cu
-index 808accb..6106d46 100644
+index 808accb..9ef3e85 100644
 --- a/ggml/src/ggml-cuda/smallops.cu
 +++ b/ggml/src/ggml-cuda/smallops.cu
 @@ -343,6 +343,9 @@ static int so_fuse_attn(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgr
@@ -241,10 +241,10 @@ index 808accb..6106d46 100644
      if ((uintptr_t) K->data % 16 != 0 || (uintptr_t) V->data % 16 != 0 ||
              (mask && ((uintptr_t) mask->data % 16 != 0 || mask->nb[1] % 16 != 0)) ||
              (mask_free && ((uintptr_t) kv_pos->data % 16 != 0 || (uintptr_t) q_pos->data % 16 != 0))) {
-@@ -372,6 +375,17 @@ static int so_fuse_attn(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgr
-     const int n_heads   = 2*SO_HEADS*n_rows;
-     const int n_vec     = (2*SO_HEADS + 4)*n_rows;
- 
+@@ -360,12 +363,23 @@ static int so_fuse_attn(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgr
+     const cudaStream_t stream = ctx.stream();
+     const int n_rows    = qkv.n_rows;
+     const int n_batches = K->ne[1]/SO_NB;
 +    // lists of the cache blocks to read: behind the query positions, or alone in src[9]
 +    so_blocks blocks = {};
 +    {
@@ -256,9 +256,16 @@ index 808accb..6106d46 100644
 +        }
 +    }
 +
-     const int64_t mask_stride = mask_free ? 0 : mask->nb[1]/sizeof(half);
-     float scale;
-     memcpy(&scale, m.fa->op_params, sizeof(float));
+     // Long-context: 8 query rows per block halve K/V loads/unpack when the old schedule filled 160
+     // blocks (n_chunks kept from SO_W=4; per-row arithmetic unchanged -> bit-identical). Short and
+     // SWA regimes keep W=4 where W=8 would use only half the SMs.
+     static const bool w8_enabled = [] { const char * e = getenv("GLIMMER_ATTN_W8"); return e && atoi(e) != 0; }();
+     const int  ref_groups = 2*((n_rows + SO_W - 1)/SO_W);
+-    const bool attn_w8 = w8_enabled && n_rows % 8 == 0 && n_batches >= 120 && ref_groups*n_batches >= 480;
++    const bool attn_w8 = w8_enabled && blocks.n_lists <= 1 /* the lists are per 4 rows */ && n_rows % 8 == 0 && n_batches >= 120 && ref_groups*n_batches >= 480;
+     const int  attn_w  = attn_w8 ? 8 : SO_W;
+     const int n_groups  = (n_rows + attn_w - 1)/attn_w;
+     const int n_chunks  = so_attn_chunks(n_rows, n_batches);
 @@ -387,10 +401,11 @@ static int so_fuse_attn(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgr
              query.ptr, (char *) qkv.k_set->data, (char *) qkv.v_set->data,
              (const int64_t *) qkv.k_set->src[1]->data, (const int64_t *) qkv.v_set->src[1]->data, rope, qkv.eps, n_vec);
@@ -831,7 +838,7 @@ index 39308e9..d7226c2 100644
          return used.size();
      }
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 888ab07..458d527 100644
+index 3f750ac..86ac9d7 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -238,6 +238,14 @@ struct server_batch {
@@ -849,7 +856,7 @@ index 888ab07..458d527 100644
          tokens.erase(std::remove_if(tokens.begin() + from, tokens.end(), [&](const auto & t) {
              GGML_ASSERT(t.id_slot != id_slot || t.i_embd < 0);
              return t.id_slot == id_slot;
-@@ -4190,6 +4198,36 @@ private:
+@@ -4216,6 +4224,36 @@ private:
          std::vector<server_slot *> generating;
          std::vector<server_slot *> drafting;
  
@@ -886,7 +893,7 @@ index 888ab07..458d527 100644
          // determine which slots are generating and drafting
          iterate(slots, [&](server_slot & slot) {
              if (slot.state != SLOT_STATE_GENERATING || slot.task->type == SERVER_TASK_TYPE_TTS || slot.task->type == SERVER_TASK_TYPE_REALTIME) {
-@@ -4245,8 +4283,9 @@ private:
+@@ -4271,8 +4309,9 @@ private:
                          const bool spec_reject = slot.use_spec_rejection();
  
                          // a tree has one batch entry per node and is committed by cell, which needs a KV cache for itself
@@ -898,7 +905,7 @@ index 888ab07..458d527 100644
                              ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_PART && ctx_dft_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_PART &&
                              common_speculative_get_synth_probs(spec.get()).empty();
  
-@@ -4264,6 +4303,7 @@ private:
+@@ -4290,6 +4329,7 @@ private:
                              /* .temp     = */ slot.task->params.sampling.temp,
                              /* .seed     = */ slot.task->params.sampling.seed,
                              /* .result_tree = */ use_tree ? &slot.spec_tree : nullptr,
@@ -906,7 +913,7 @@ index 888ab07..458d527 100644
                              /* .entropy  = */ n_ent ? std::accumulate(ent.end() - n_ent, ent.end(), 0.0f)/n_ent : 0.3f,
                          };
  
-@@ -5427,6 +5467,7 @@ private:
+@@ -5453,6 +5493,7 @@ private:
  
              // batch indices of the draft tokens, used to get the token probabilities below
              auto spec_i_batch = std::move(slot.spec_i_batch);
@@ -914,7 +921,7 @@ index 888ab07..458d527 100644
  
              const auto spec_tree = std::move(slot.spec_tree);
              slot.spec_tree.clear();
-@@ -5553,7 +5594,14 @@ private:
+@@ -5579,7 +5620,14 @@ private:
                  slot.mem.seq_rm(slot.id, slot.prompt.tokens.pos_next(), -1);
              } else {
                  // rejected nodes share their positions with accepted ones, so they go by cell
